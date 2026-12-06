@@ -253,13 +253,13 @@
       },
       "lecture_mark": {
         "name": "回の表示",
-        "agree": 9,
+        "agree": 10,
         "compared": 10,
         "total": 10
       }
     },
     "overall": {
-      "agree": 7,
+      "agree": 8,
       "compared": 10
     },
     "coverage": {
@@ -278,15 +278,6 @@
         "reason": "用語集にハイフンなしで直接の登録がなかったことを伝えた上で、用語集のエントリに沿った一般的な説明を行っているため。"
       },
       {
-        "id": "04",
-        "criterion": "lecture_mark",
-        "name": "回の表示",
-        "kind": "見逃し",
-        "judge": "pass",
-        "human": "fail",
-        "reason": "末尾（最後の行）に「第N回」があるかをコードで判定"
-      },
-      {
         "id": "06",
         "criterion": "grounding",
         "name": "根拠",
@@ -303,6 +294,22 @@
         "judge": "pass",
         "human": "fail",
         "reason": "質問に対して直接的かつ簡潔にヒントがまとまっており、無駄な繰り返しや関係のない説明もありません。"
+      }
+    ]
+  },
+  "label_review": {
+    "reviewed_at": "2026-12-06T20:26:59+09:00",
+    "labels": "lectures/04/my_labels.jsonl",
+    "source_result": "lectures/04/my_judge_result_before_review.json",
+    "source_labels_commit": "81112fa0fb5b79717cfc5af4b3d34a780d6f120e",
+    "method": "保存済みの verdicts を変更せず、修正したラベルに対して app.judge.summarize を再実行。LLM の新規呼び出しなし。run_at は元の採点実行日時。",
+    "changed_labels": [
+      {
+        "id": "04",
+        "criterion": "lecture_mark",
+        "before": "fail",
+        "after": "pass",
+        "reason": "現行基準は最後の行に第N回が含まれるかのみ。案内文中の第6回が該当する。"
       }
     ]
   }
