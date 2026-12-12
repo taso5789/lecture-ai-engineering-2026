@@ -34,7 +34,19 @@ EXPERIMENT = "lec08-gate"
 
 # 回答の中の出典「第N回・PDF p.N」。N（回）を取り出す
 CITATION = re.compile(r"第\s*(\d+)\s*回\s*[・･、,]?\s*PDF\s*p\.?\s*\d+")
-CHECK_NAMES = {"citation": "出典", "searched": "検索", "no_search_error": "検索エラーなし", "expected_lecture": "根拠の回"}
+# 出典 1 つ分の、回とページの並び。ページは複数書かれることがある
+# 例: 「第2回・PDF p.51, p.52」「第2回・PDF p.51、52」「第2回・PDF p.51-53」
+_PAGE_SEP = r"\s*[,，、・･と\-‐–—〜~～]\s*"
+CITATION_PAGES = re.compile(
+    r"第\s*(\d+)\s*回\s*[・･、,]?\s*PDF\s*"
+    # 「p.」のない数は、すぐ後ろが区切り・閉じかっこ・句点・空白・文末のときだけページとして読む
+    # （「p.52、2026年の例」の 2026 や「p.52、3つの方法」の 3 を、ページにしない）
+    r"(p\.?\s*\d+(?:" + _PAGE_SEP + r"(?:p\.?\s*\d+|\d+(?=[\s,，、・･\-‐–—〜~～)）\]］】」。.]|$)))*)"
+)
+_MAX_RANGE = 500  # 範囲を展開するページ数の上限（1 回の質問の検索では、とても取得しきれない数）
+_PAGE_TOKEN = re.compile(r"([\-‐–—〜~～]?)\s*(?:p\.?\s*)?(\d+)")
+CHECK_NAMES = {"citation": "出典", "searched": "検索", "no_search_error": "検索エラーなし", "expected_lecture": "根拠の回",
+               "cited_pages_retrieved": "出典のページ"}
 
 # 答えを決めるもの（モデル・指示・参照データ・行動・物差し）と、run に記録する項目の対応
 CATEGORIES = {
@@ -150,6 +162,24 @@ def stage0(current: dict, baseline: dict | None) -> bool:
 
 
 # ---------------------------------------------------------------- 段階1
+def cited_pages(answer: str) -> set[tuple[int, int]]:
+    """回答の出典「第N回・PDF p.N」から、(回, ページ) をすべて取り出す。
+
+    「p.51, p.52」のような並びは 1 ページずつ、「p.51-53」のような範囲は間のページも含める。
+    """
+    pages = set()
+    for lecture, page_text in CITATION_PAGES.findall(answer):
+        previous = None
+        for range_mark, number in _PAGE_TOKEN.findall(page_text):
+            page = int(number)
+            # 範囲は、広くても間のページをすべて含める（両端だけ検索していても、合格にしない）
+            if range_mark and previous is not None and page > previous:
+                pages |= {(int(lecture), n) for n in range(previous, min(page, previous + _MAX_RANGE) + 1)}
+            pages.add((int(lecture), page))
+            previous = page
+    return pages
+
+
 def check_answer(answer: str, called: list[str], search_errors: list[str], expect_lecture: int,
                  retrieved: set[tuple[int, int]]) -> dict:
     """ルールで判定する。どれも LLM を呼ばずに決まる。
@@ -157,12 +187,14 @@ def check_answer(answer: str, called: list[str], search_errors: list[str], expec
     retrieved は、検索で取得したページの (回, ページ) の集まり。例: {(2, 51), (2, 52)}
     """
     cited = {int(n) for n in CITATION.findall(answer)}
-    # TODO(第8回 宿題・実装): 回答に書いたページが retrieved に含まれるかを確かめるルールを足そう
     return {
         "citation": bool(cited),
         "searched": "search_materials" in called,
         "no_search_error": not search_errors,
         "expected_lecture": expect_lecture in cited,
+        # 出典に書いたページが、すべて検索で取得したページであること（資料にないページ番号を作っていないか）。
+        # 出典が 1 つもない回答は、ここでは落とさない（「出典」のルールが落とす。原因ごとにルールを分ける）
+        "cited_pages_retrieved": cited_pages(answer) <= set(retrieved),
     }
 
 
@@ -196,6 +228,7 @@ def run_case(agent, case: dict, model) -> dict:
         "passed": all(checks.values()),
         "search_errors": search_errors,
         "retrieved": sorted(retrieved),
+        "cited_pages": sorted(cited_pages(answer)),
         "searches": called.count("search_materials"),
         "requests": usage.requests,
         "input_tokens": usage.input_tokens,
@@ -230,6 +263,9 @@ def print_case(r: dict) -> None:
     if not r["passed"]:
         for error in r["search_errors"]:
             print(f"      検索のエラー: {error}")
+        not_retrieved = sorted(set(map(tuple, r.get("cited_pages", []))) - set(map(tuple, r["retrieved"])))
+        if not_retrieved:
+            print("      検索していないページの出典: " + "、".join(f"第{lec}回 p.{page}" for lec, page in not_retrieved))
         print(f"      回答の冒頭: {r['answer'][:80].replace(chr(10), ' ')}…")
 
 
@@ -247,6 +283,7 @@ def summarize(rounds: list[list[dict]]) -> dict:
         "pass_rate": statistics.mean(r["passed"] for r in flat),
         "citation_rate": rate("citation"),
         "expected_lecture_rate": rate("expected_lecture"),
+        "cited_pages_retrieved_rate": rate("cited_pages_retrieved"),
         "search_error_rate": 1 - rate("no_search_error"),
         "requests_per_question": per_question("requests"),
         "searches_per_question": per_question("searches"),
